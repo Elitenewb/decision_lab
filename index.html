@@ -12,7 +12,9 @@
 <body>
   <header class="site-header">
     <div class="wrap topbar">
-      <div class="brand"><span class="logo" aria-hidden="true">✳</span> The Decision Lab</div>
+      <button type="button" class="brand" id="homeBtn" aria-label="The Decision Lab home" title="Return to home">
+        <span class="logo" aria-hidden="true">✳</span> The Decision Lab
+      </button>
       <div class="toolbar">
         <button type="button" class="small" id="helpBtn">Toolkit</button>
         <button type="button" class="small" id="journalBtn" hidden>Field journal</button>
@@ -39,5 +41,13 @@
 </div></dialog>
 
   <dialog id="journal" aria-labelledby="journalHeading"></dialog>
+  <dialog id="leaveMatch" aria-labelledby="leaveHeading" aria-describedby="leaveMessage">
+    <h2 id="leaveHeading">Return to home?</h2>
+    <p id="leaveMessage">This clears the current match, including scores, story paths and written work.</p>
+    <div class="toolbar">
+      <button type="button" class="primary" id="keepPlaying" autofocus>Keep playing</button>
+      <button type="button" id="confirmHome">Quit and return home</button>
+    </div>
+  </dialog>
 </body>
 </html>

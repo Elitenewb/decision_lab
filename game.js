@@ -63,6 +63,8 @@ let state = freshMatch();
 try {
   const saved = sessionStorage.getItem(storageKey);
   if (saved) state = JSON.parse(saved);
+  if (state.screen === 'restart') state.screen = 'missions';
+  if (state.exitBack === 'restart') state.exitBack = 'missions';
 } catch {
   // Private browsing can limit session storage. The game still works in this tab.
 }
@@ -326,10 +328,7 @@ function showJournal() {
 
 const screens = {
   home, intro, handoff, quiz, reveal, checkpoint, rewrite, finish,
-  missions: missionBoard, story: storyPlay, routes: routeResults, designer, exit: exitTicket,
-  restart: () => `${heading('Start a new match?', 'Decision Lab')}
-    <p>This clears the current scores, mission trail and written work from this tab.</p>
-    ${tools(button('Clear and start over', 'reset', 'primary') + button('Keep this match', 'missions'))}`
+  missions: missionBoard, story: storyPlay, routes: routeResults, designer, exit: exitTicket
 };
 
 function render(focus = true, focusSelector = 'h1') {
@@ -373,6 +372,10 @@ function openExit() {
   state.screen = 'exit';
   save();
   render();
+}
+
+function confirmLeaveMatch() {
+  if (state.screen !== 'home') byId('leaveMatch').showModal();
 }
 
 function act(action, control) {
@@ -444,8 +447,7 @@ function act(action, control) {
       save();
       return;
     case 'return': state.screen = state.exitBack; break;
-    case 'reset': state = freshMatch(); break;
-    case 'restart':
+    case 'restart': confirmLeaveMatch(); return;
     case 'designer':
     case 'finish':
     case 'missions': state.screen = name; break;
@@ -499,6 +501,14 @@ byId('helpBtn').onclick = () => byId('help').showModal();
 byId('closeHelp').onclick = () => byId('help').close();
 byId('journalBtn').onclick = showJournal;
 byId('exitBtn').onclick = openExit;
+byId('homeBtn').onclick = confirmLeaveMatch;
+byId('keepPlaying').onclick = () => byId('leaveMatch').close();
+byId('confirmHome').onclick = () => {
+  byId('leaveMatch').close();
+  state = freshMatch();
+  save();
+  render();
+};
 byId('soundBtn').onclick = () => {
   soundEnabled = !soundEnabled;
   try { localStorage.setItem(soundKey, soundEnabled ? 'on' : 'off'); } catch {}

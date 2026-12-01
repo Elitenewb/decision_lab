@@ -24,7 +24,8 @@ body {
 .wrap { width: min(1180px, calc(100% - 48px)); margin-inline: auto; }
 .site-header { background: #15101ded; border-bottom: 1px solid #443552; }
 .topbar { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 10px; }
-.brand { display: flex; align-items: center; gap: 11px; font: 800 clamp(1rem, 2vw, 1.25rem)/1.1 var(--display); white-space: nowrap; }
+button.brand { display: flex; align-items: center; gap: 11px; font: 800 clamp(1rem, 2vw, 1.25rem)/1.1 var(--display); white-space: nowrap; padding: 4px 9px 4px 0; border-color: transparent; background: transparent; }
+button.brand:hover:not(:disabled) { color: var(--mint); border-color: transparent; background: transparent; }
 .logo { color: #161020; background: var(--mint); display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-size: 1.4rem; box-shadow: 0 0 20px #75f9d04a; }
 main { padding-block: 26px 32px; }
 footer { margin-top: 28px; color: var(--muted); font-size: .82rem; }
@@ -159,6 +160,7 @@ textarea::placeholder { color: #b0a3c5; }
 #designStatus { min-height: 1.4rem; color: var(--mint); margin-block: 12px; }
 dialog { color: var(--ink); background: var(--surface); border: 1px solid #655780; width: min(780px, 94vw); max-height: 88vh; padding: clamp(15px, 4vw, 28px); border-radius: 14px; }
 dialog::backdrop { background: #090614c0; }
+#leaveMatch { width: min(440px, 94vw); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .dialog-head h2 { margin: 0; }
 .toolgrid { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 10px; }
