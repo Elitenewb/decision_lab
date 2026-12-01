@@ -10,6 +10,45 @@ const icons = ['ϟ', '✦'];
 const mapNames = ['Read the Signals', 'The Brain Makes a Guess', 'Rewrite the Brain', 'Decision Missions', 'Decision Designer'];
 const total = levels.reduce((sum, level) => sum + level.qs.length, 0);
 const storageKey = 'decision-lab-duel-v1';
+const soundKey = 'decision-lab-sound';
+let soundEnabled = true;
+let audioContext;
+try { soundEnabled = localStorage.getItem(soundKey) !== 'off'; } catch {}
+
+function syncSoundButton() {
+  const control = byId('soundBtn');
+  control.textContent = soundEnabled ? 'Sound on' : 'Sound off';
+  control.setAttribute('aria-pressed', soundEnabled);
+}
+
+async function playClick() {
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!soundEnabled || !AudioContext) return;
+  try {
+    audioContext ??= new AudioContext();
+    if (audioContext.state !== 'running') await audioContext.resume();
+    if (!soundEnabled) return;
+
+    const now = audioContext.currentTime;
+    const tone = audioContext.createOscillator();
+    const volume = audioContext.createGain();
+    tone.frequency.setValueAtTime(670, now);
+    tone.frequency.exponentialRampToValueAtTime(390, now + 0.045);
+    volume.gain.setValueAtTime(0.001, now);
+    volume.gain.exponentialRampToValueAtTime(0.09, now + 0.005);
+    volume.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    tone.connect(volume);
+    volume.connect(audioContext.destination);
+    tone.onended = () => {
+      tone.disconnect();
+      volume.disconnect();
+    };
+    tone.start(now);
+    tone.stop(now + 0.06);
+  } catch {
+    // If audio is unavailable, keep gameplay available.
+  }
+}
 
 function freshMatch() {
   return {
@@ -35,7 +74,6 @@ function save() {
 const player = i => `<span class="pilot p${i}"><span aria-hidden="true">${icons[i]}</span> ${pilots[i]}</span>`;
 const button = (text, action, cls = '') => `<button type="button" class="${cls}" data-act="${action}">${escape(text)}</button>`;
 const kicker = text => `<div class="eyebrow">${escape(text)}</div>`;
-const hint = text => `<details><summary>Get a hint</summary><p>${escape(text)}</p></details>`;
 const heading = (title, label) => `${kicker(label)}<h1 tabindex="-1">${escape(title)}</h1>`;
 const tools = content => `<div class="toolbar">${content}</div>`;
 const storyImage = i => `<img src="assets/mission-${i + 1}.webp" alt="" width="416" height="416" decoding="async">`;
@@ -106,7 +144,7 @@ function intro() {
   return `<div class="intro-banner stage-${state.level}"><span class="stage-icon" aria-hidden="true">${level.icon}</span>
     <div>${heading(level.title, `Level ${state.level + 1} · ${level.qs.length} challenges`)}<p>${escape(level.intro)}</p></div></div>
     <div class="note"><strong>Try this example together</strong><p>${escape(level.example.replace(/^Example: /, ''))}</p></div>
-    <p class="muted">Both teams get a fresh boost. Hints are available to either player and cost nothing.</p>
+    <p class="muted">Both teams get a fresh boost for this level.</p>
     ${button('Get ready →', 'brief', 'primary')}`;
 }
 
@@ -127,7 +165,6 @@ function quiz() {
   return `<div class="question-meta">${player(i)}${kicker(`Challenge ${state.question + 1} / ${levels[state.level].qs.length}`)}</div>
     <h1 class="question" tabindex="-1">${escape(q[0])}</h1>
     ${choices(q[1], 'pick', state.selected)}
-    ${hint(q[5])}
     ${tools(`<button type="button" class="primary" data-act="lock" ${state.selected === null ? 'disabled' : ''}>Lock answer →</button>${boostControl}`)}`;
 }
 
@@ -138,17 +175,19 @@ function reveal() {
     const correct = lock.choice === q[2];
     const pts = correct ? (lock.boost ? 2 : 1) : 0;
     const run = streak(i).current;
-    return `<article class="result-card p${i}">
+    return `<article class="result-card answer-result ${correct ? 'correct' : 'incorrect'} p${i}">
       <div class="result-top">${player(i)}<span class="points">${pts ? '+' : ''}${pts} ${pts === 1 ? 'point' : 'points'}</span></div>
-      <p>${escape(q[1][lock.choice])}</p><small>${correct ? '✓ Best fit' : 'Different pick'}${lock.boost ? ' · Boost used' : ''}</small>
+      <div class="verdict"><span aria-hidden="true">${correct ? '✓' : '✕'}</span> ${correct ? 'Correct' : 'Incorrect'}</div>
+      <p><span class="muted">Picked ${'ABCD'[lock.choice]} ·</span> ${escape(q[1][lock.choice])}</p>
+      ${lock.boost ? '<small>Boost used</small>' : ''}
       ${run >= 3 ? `<div class="streak">✦ ${run} best-fit picks in a row</div>` : ''}
       </article>`;
   }).join('');
   const last = state.question + 1 === levels[state.level].qs.length;
   return `${heading('The reveal', `Challenge ${state.question + 1} / ${levels[state.level].qs.length}`)}
-    <p class="muted">${escape(q[0])}</p>
     <div class="versus">${cards}</div>
-    <div class="note"><strong>Best fit · ${escape(q[1][q[2]])}</strong><p>${escape(q[3])}</p></div>
+    <p class="muted">${escape(q[0])}</p>
+    <div class="note"><strong>Correct answer ${'ABCD'[q[2]]} · ${escape(q[1][q[2]])}</strong><p>${escape(q[3])}</p></div>
     ${button(last ? 'See level results →' : 'Next challenge →', 'next', 'primary')}`;
 }
 
@@ -201,7 +240,6 @@ function storyPlay() {
     ${path ? `<div class="note"><strong>What might happen next</strong><p>${escape(path[1])}</p></div>` : ''}
     <h2 tabindex="-1" data-focus>${path ? 'What should they do now?' : 'What should they do first?'}</h2>
     ${choices(path ? path[2].map(end => end[0]) : story.paths.map(route => route[0]), path ? 'end' : 'path')}
-    ${hint(story.hint)}
     ${tools((path ? button('Change first choice', 'undo-path', 'small') : '') + button('Mission board', 'missions', 'small'))}`;
 }
 
@@ -461,4 +499,14 @@ byId('helpBtn').onclick = () => byId('help').showModal();
 byId('closeHelp').onclick = () => byId('help').close();
 byId('journalBtn').onclick = showJournal;
 byId('exitBtn').onclick = openExit;
+byId('soundBtn').onclick = () => {
+  soundEnabled = !soundEnabled;
+  try { localStorage.setItem(soundKey, soundEnabled ? 'on' : 'off'); } catch {}
+  syncSoundButton();
+  playClick();
+};
+document.addEventListener('click', event => {
+  if (event.target.closest('button:not(:disabled):not(#soundBtn), summary, input[type="checkbox"]')) playClick();
+}, {capture: true});
+syncSoundButton();
 render(false);
