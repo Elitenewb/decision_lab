@@ -7,11 +7,12 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
 })[char]);
 const pilots = ['Team Volt', 'Team Flare'];
 const icons = ['ϟ', '✦'];
-const mapNames = ['Read the Signals', 'The Brain Makes a Guess', 'Rewrite the Brain', 'Decision Missions', 'Decision Designer'];
 const total = levels.reduce((sum, level) => sum + level.draw, 0);
 const bankSize = levels.reduce((sum, level) => sum + level.qs.length, 0);
 const storageKey = 'decision-lab-duel-v1';
 const soundKey = 'decision-lab-sound';
+const storyUnlockKey = 'decision-lab-story-unlocked';
+const storyScreens = ['missions', 'story', 'routes'];
 let soundEnabled = true;
 let audioContext;
 try { soundEnabled = localStorage.getItem(soundKey) !== 'off'; } catch {}
@@ -69,11 +70,10 @@ function drawQuestions(history) {
   });
 }
 
-function freshMatch(history = levels.map(() => [])) {
+function freshMatch(history = levels.map(() => []), notes = {}, storyUnlocked = false) {
   return {
     screen: 'home', level: 0, question: 0, turn: 0, selected: null, boost: false,
-    deck: drawQuestions(history), history, locks: [], rounds: [], story: 0, paths: [], notes: {}, rewrite: '',
-    designer: Array(9).fill(''), checks: Array(5).fill(false), designChecked: false,
+    deck: drawQuestions(history), history, locks: [], rounds: [], story: 0, paths: [], notes, rewrite: '', storyUnlocked,
     exitPlayer: 0, tickets: pilots.map(() => ({choice: null, text: '', checked: false}))
   };
 }
@@ -82,8 +82,8 @@ let state;
 try {
   const saved = sessionStorage.getItem(storageKey);
   if (saved) state = JSON.parse(saved);
-  if (state.screen === 'restart') state.screen = 'missions';
-  if (state.exitBack === 'restart') state.exitBack = 'missions';
+  if (['restart', 'designer'].includes(state.screen)) state.screen = 'missions';
+  if (['restart', 'designer'].includes(state.exitBack)) state.exitBack = 'missions';
 } catch {
   // Private browsing can limit session storage. The game still works in this tab.
 }
@@ -97,6 +97,16 @@ if (!state.deck) {
     const finished = state.rounds.filter(round => round.level === i).length;
     return deck.slice(0, finished + Number(questionOpen && state.level === i));
   });
+}
+state.storyUnlocked ??= state.rounds.length === total;
+try {
+  if (localStorage.getItem(storyUnlockKey) === 'yes') state.storyUnlocked = true;
+} catch {}
+if (state.storyUnlocked) unlockStoryMode();
+
+function unlockStoryMode() {
+  state.storyUnlocked = true;
+  try { localStorage.setItem(storyUnlockKey, 'yes'); } catch {}
 }
 
 function save() {
@@ -118,6 +128,8 @@ const levelRounds = i => state.rounds.filter(round => round.level === i);
 const explored = () => Object.entries(state.notes).filter(([, note]) => note.routes.length);
 const forked = () => explored().some(([, note]) => new Set(note.routes.map(route => route.path)).size > 1);
 const storyNote = () => state.notes[state.story];
+const currentScreen = () => state.screen === 'exit' ? state.exitBack : state.screen;
+const inStoryMode = () => storyScreens.includes(currentScreen());
 
 function streak(i) {
   let current = 0;
@@ -142,16 +154,19 @@ function scores() {
 
 function renderHud() {
   const started = state.screen !== 'home';
+  const storyMode = inStoryMode();
   const hud = byId('hud');
-  hud.hidden = byId('map').hidden = byId('journalBtn').hidden = byId('exitBtn').hidden = !started;
-  if (!started) return;
+  const showDuel = started && !storyMode;
+  hud.hidden = byId('map').hidden = byId('exitBtn').hidden = !showDuel;
+  byId('journalBtn').hidden = !started;
+  byId('journalBtn').textContent = storyMode ? 'Story journal' : 'Field journal';
+  if (!showDuel) return;
   hud.innerHTML = `${scores()}<div class="round-progress"><span>${state.rounds.length} / ${total} challenges</span><progress aria-label="Duel progress" value="${state.rounds.length}" max="${total}"></progress></div>`;
-  const current = {rewrite: 2, finish: 2, missions: 3, story: 3, routes: 3, designer: 4}[state.screen] ?? state.level;
-  byId('map').innerHTML = mapNames.map((name, i) => {
-    const done = i < 3 ? levelRounds(i).length === levels[i].draw
-      : i === 3 ? explored().length >= 3 && forked() : designReady();
+  const current = state.level;
+  byId('map').innerHTML = levels.map((level, i) => {
+    const done = levelRounds(i).length === level.draw;
     return `<div class="map-stop ${current === i ? 'current' : ''}" ${current === i ? 'aria-current="step"' : ''}>
-      <span class="map-number" aria-hidden="true">${done ? '✓' : i + 1}</span><span>${escape(name)}${done ? '<span class="sr"> complete</span>' : ''}</span></div>`;
+      <span class="map-number" aria-hidden="true">${done ? '✓' : i + 1}</span><span>${escape(level.title)}${done ? '<span class="sr"> complete</span>' : ''}</span></div>`;
   }).join('');
 }
 
@@ -160,7 +175,9 @@ function home() {
     <div class="hero-copy">
       ${heading('The Decision Lab', '2-player challenge')}
       <p>Same dilemma. Two brains. Face off over tricky choices about feelings, snap judgments and what to do next.</p>
-      ${button('Start the duel →', 'start', 'primary')}
+      ${tools(button('Start the duel →', 'start', 'primary') + (state.storyUnlocked
+        ? button('Play Story Mode →', 'open-stories', 'story-action')
+        : '<button type="button" class="story-action" disabled>Story Mode · Locked</button>'))}
       <div class="hero-rules"><span>2 players · 1 screen</span><span>${total} of ${bankSize} challenges per match</span><span>No timer</span></div>
     </div>
     <img class="hero-art" src="assets/duel.webp" alt="A mint robot and an orange robot face off across a glowing orb in a futuristic lab" width="1440" height="960">
@@ -168,7 +185,7 @@ function home() {
   <section class="launch-guide" aria-label="How to play">
     <article><span class="guide-icon">◈</span><div><h2>Lock in</h2><p>Take turns on the same device. Keep your pick hidden until both players have answered.</p></div></article>
     <article><span class="guide-icon">ϟ</span><div><h2>Play a boost</h2><p>A good call earns 1 point. Once per level, use a boost to earn 2 on that challenge.</p></div></article>
-    <article><span class="guide-icon">⑂</span><div><h2>Split the path</h2><p>After the duel, see where different decisions can take the same story.</p></div></article>
+    <article><span class="guide-icon">⑂</span><div><h2>Story Mode</h2><p>${state.storyUnlocked ? 'Pick an adventure, split up and see where each choice leads.' : 'Finish one duel to unlock eight branching adventures for both players.'}</p></div></article>
   </section>`;
 }
 
@@ -246,21 +263,21 @@ function finish() {
   const scoresTied = score(0) === score(1);
   const title = scoresTied ? 'It’s a tie!' : `${pilots[Number(score(1) > score(0))]} wins the duel!`;
   return `<div class="final-banner">${heading(title, 'Duel complete')}<div class="versus">${scores()}</div></div>
-    <p>Next, choose a mission and see how two different decisions change the story. Both players can take any route.</p>
-    ${tools(button('Open the mission board →', 'missions', 'primary') + button('Exit ticket', 'exit'))}`;
+    <div class="note story-reward"><strong>✦ Story Mode unlocked</strong><p>Eight branching adventures are now available from the main menu.</p></div>
+    ${tools(button('Play Story Mode →', 'open-stories', 'primary') + button('Main menu', 'home') + button('Exit ticket', 'exit'))}`;
 }
 
 function missionBoard() {
-  return `${heading('Decision Missions', 'Level 4 · Branching stories')}
-    <p>Pick a case. Each team chooses a route and sees one possible outcome. Try three different cases and take different first choices in one of them.</p>
-    <div class="mission-goals"><span>${explored().length >= 3 ? '✓ Three-case goal reached' : `${explored().length} / 3 cases toward your goal`}</span><span>${forked() ? '✓ Different first choices explored' : '↳ Try different first choices in one case'}</span></div>
+  return `${heading('Story Mode', 'Branching adventures')}
+    <p>Pick a story and take a different route from your partner. Compare how your choices change what happens, then replay to discover more endings.</p>
+    <div class="mission-goals"><span>${explored().length} / ${stories.length} stories explored</span><span>${explored().reduce((count, [, note]) => count + note.routes.length, 0)} / ${stories.length * 6} paths discovered</span></div>
     <div class="story-grid">${stories.map((story, i) => {
       const count = state.notes[i]?.routes.length ?? 0;
       return `<button type="button" class="story-card" data-act="story:${i}">${storyImage(i)}
         <span class="story-label"><small>${escape(story.tag)}</small><strong>${escape(story.title)}</strong><span>${count} / 6 paths discovered</span></span>
       </button>`;
     }).join('')}</div>
-    ${tools(button('Decision Designer →', 'designer', 'primary') + button('Exit ticket', 'exit') + button('Start a new match', 'restart'))}`;
+    ${tools(button('Main menu', 'home'))}`;
 }
 
 function storyPlay() {
@@ -273,7 +290,7 @@ function storyPlay() {
     ${path ? `<div class="note"><strong>What might happen next</strong><p>${escape(path[1])}</p></div>` : ''}
     <h2 tabindex="-1" data-focus>${path ? 'What should they do now?' : 'What should they do first?'}</h2>
     ${choices(path ? path[2].map(end => end[0]) : story.paths.map(route => route[0]), path ? 'end' : 'path')}
-    ${tools((path ? button('Change first choice', 'undo-path', 'small') : '') + button('Mission board', 'missions', 'small'))}`;
+    ${tools((path ? button('Change first choice', 'undo-path', 'small') : '') + button('Story menu', 'missions', 'small'))}`;
 }
 
 function routeCard(story, route) {
@@ -296,22 +313,7 @@ function routeResults() {
     ${earlier.length ? `<details><summary>Review earlier paths</summary><div class="versus">${earlier.map(route => routeCard(story, route)).join('')}</div></details>` : ''}
     <label class="field" for="comparison">Which choice could help now or later? What was outside the character’s control?</label>
     <textarea id="comparison" data-write="comparison" maxlength="450" placeholder="Compare your ideas…">${escape(note.text)}</textarea>
-    ${tools(button('Replay this mission →', `story:${state.story}`, 'primary') + button('Mission board', 'missions') + button('Exit ticket', 'exit', 'small'))}`;
-}
-
-const designFields = ['What happens to your character?', 'Choice A', 'Possible outcome of A', 'Choice B', 'Possible outcome of B', 'Choice C', 'Possible outcome of C', 'What unexpected challenge comes next?', 'What could the character do now, or who could help?'];
-const designChecks = ['All three choices are believable.', 'The outcomes could happen.', 'A new challenge follows the first choice.', 'At least one response respects safety and boundaries.', 'The character can ask for help.'];
-const designReady = () => state.designChecked && state.designer.every(text => text.trim()) && state.checks.every(Boolean);
-
-function designer() {
-  return `${heading('Decision Designer', 'Level 5 · Build a case')}
-    <p>Invent a fictional dilemma together. Start with three plausible choices, then add a twist. Trade roles and have the other player pick a route.</p>
-    <details><summary>See an example</summary><p>A character loses a team game. They could blame a teammate (an argument), take a break (calmer, but the game is still lost), or ask the coach for advice (a practice plan). Twist: the coach is busy. Ask when they can talk.</p></details>
-    ${designFields.map((prompt, i) => `<label class="field" for="design${i}">${escape(prompt)}</label><textarea id="design${i}" data-write="design:${i}" maxlength="450">${escape(state.designer[i])}</textarea>`).join('')}
-    <h2 class="field">Check your case</h2>
-    ${designChecks.map((text, i) => `<label class="checkrow"><input type="checkbox" data-check="${i}" ${state.checks[i] ? 'checked' : ''}>${escape(text)}</label>`).join('')}
-    <p id="designStatus" role="status">${state.designChecked ? (designReady() ? 'Case complete. Read your choices to your partner and see which route they take.' : 'Add a short idea to each box and review all five checks.') : ''}</p>
-    ${tools(button('Check case', 'checkdesign', 'primary') + button('Mission board', 'missions'))}`;
+    ${tools(button('Try another path →', `story:${state.story}`, 'primary') + button('Story menu', 'missions'))}`;
 }
 
 function exitTicket() {
@@ -333,10 +335,8 @@ function ticketFeedback(ticket) {
     <p>The only known fact is that the friend walked past. Imani could think, “Maybe they did not notice me.” Imani might feel less upset, ask calmly later and learn more. Check that your answer connects a thought, feeling, action and possible result.</p></div>`;
 }
 
-function showJournal() {
-  const journal = byId('journal');
-  journal.innerHTML = `<div class="dialog-head"><h2 id="journalHeading">Field journal</h2><button type="button" id="closeJournal" class="small">Close</button></div>
-    <div class="versus">${scores()}</div>
+function duelJournal() {
+  return `<div class="versus">${scores()}</div>
     <p>Best streaks · ${pilots.map((name, i) => `${name} ${streak(i).best}`).join(' · ')}</p>
     ${levels.map((level, i) => {
       const rounds = levelRounds(i);
@@ -346,20 +346,30 @@ function showJournal() {
           const q = questionAt(round.level, round.question);
           return `<li><strong>${escape(q[1][q[2]])}</strong><p>${escape(q[3])}</p></li>`;
         }).join('')}</ol>` : ''}</details>`;
-    }).join('')}
-    <h3>Mission trail</h3><p>${explored().length} of 8 cases · ${forked() ? 'Different first choices explored' : 'Different first choices still to explore'}</p>
+    }).join('')}`;
+}
+
+function storyJournal() {
+  return `<p>${explored().length} of ${stories.length} stories explored · ${forked() ? 'Different first choices explored' : 'Different first choices still to explore'}</p>
     ${explored().map(([i, note]) => `<details><summary>${escape(stories[i].title)} · ${note.routes.length}/6 paths</summary>
       <ul>${note.routes.map(route => {
         const path = stories[i].paths[route.path];
         return `<li>${escape(path[0])} → ${escape(path[2][route.end][0])}</li>`;
       }).join('')}</ul></details>`).join('')}`;
+}
+
+function showJournal() {
+  const journal = byId('journal');
+  const storyMode = inStoryMode();
+  journal.innerHTML = `<div class="dialog-head"><h2 id="journalHeading">${storyMode ? 'Story journal' : 'Field journal'}</h2><button type="button" id="closeJournal" class="small">Close</button></div>
+    ${storyMode ? storyJournal() : duelJournal()}`;
   byId('closeJournal').onclick = () => journal.close();
   journal.showModal();
 }
 
 const screens = {
   home, intro, handoff, quiz, reveal, checkpoint, rewrite, finish,
-  missions: missionBoard, story: storyPlay, routes: routeResults, designer, exit: exitTicket
+  missions: missionBoard, story: storyPlay, routes: routeResults, exit: exitTicket
 };
 
 function render(focus = true, focusSelector = 'h1') {
@@ -405,8 +415,16 @@ function openExit() {
   render();
 }
 
-function confirmLeaveMatch() {
-  if (state.screen !== 'home') byId('leaveMatch').showModal();
+function goHome() {
+  state = freshMatch(state.history, state.notes, state.storyUnlocked);
+  save();
+  render();
+}
+
+function requestHome() {
+  if (state.screen === 'home') return;
+  if (inStoryMode() || currentScreen() === 'finish') goHome();
+  else byId('leaveMatch').showModal();
 }
 
 function act(action, control) {
@@ -463,12 +481,6 @@ function act(action, control) {
       state.paths.pop();
       break;
     case 'end': finishRoute(i); break;
-    case 'checkdesign':
-      state.designChecked = true;
-      save();
-      renderHud();
-      byId('designStatus').textContent = designReady() ? 'Case complete. Read your choices to your partner and see which route they take.' : 'Add a short idea to each box and review all five checks.';
-      return;
     case 'exit': openExit(); return;
     case 'ticket': state.exitPlayer = i; break;
     case 'exit-choice':
@@ -484,9 +496,15 @@ function act(action, control) {
       save();
       return;
     case 'return': state.screen = state.exitBack; break;
-    case 'restart': confirmLeaveMatch(); return;
-    case 'designer':
+    case 'home': requestHome(); return;
     case 'finish':
+      unlockStoryMode();
+      state.screen = 'finish';
+      break;
+    case 'open-stories':
+      if (!state.storyUnlocked) return;
+      state.screen = 'missions';
+      break;
     case 'missions': state.screen = name; break;
     default: return;
   }
@@ -506,10 +524,6 @@ app.addEventListener('input', event => {
   switch (field) {
     case 'rewrite': state.rewrite = input.value; break;
     case 'comparison': storyNote().text = input.value; break;
-    case 'design':
-      state.designer[Number(index)] = input.value;
-      clearDesignCheck();
-      break;
     case 'exit':
       state.tickets[state.exitPlayer].text = input.value;
       state.tickets[state.exitPlayer].checked = false;
@@ -519,32 +533,15 @@ app.addEventListener('input', event => {
   save();
 });
 
-function clearDesignCheck() {
-  if (!state.designChecked) return;
-  state.designChecked = false;
-  byId('designStatus').replaceChildren();
-  renderHud();
-}
-
-app.addEventListener('change', event => {
-  const input = event.target;
-  if (input.dataset.check === undefined) return;
-  state.checks[Number(input.dataset.check)] = input.checked;
-  clearDesignCheck();
-  save();
-});
-
 byId('helpBtn').onclick = () => byId('help').showModal();
 byId('closeHelp').onclick = () => byId('help').close();
 byId('journalBtn').onclick = showJournal;
 byId('exitBtn').onclick = openExit;
-byId('homeBtn').onclick = confirmLeaveMatch;
+byId('homeBtn').onclick = requestHome;
 byId('keepPlaying').onclick = () => byId('leaveMatch').close();
 byId('confirmHome').onclick = () => {
   byId('leaveMatch').close();
-  state = freshMatch(state.history);
-  save();
-  render();
+  goHome();
 };
 byId('soundBtn').onclick = () => {
   soundEnabled = !soundEnabled;
