@@ -8,7 +8,8 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
 const pilots = ['Team Volt', 'Team Flare'];
 const icons = ['ϟ', '✦'];
 const mapNames = ['Read the Signals', 'The Brain Makes a Guess', 'Rewrite the Brain', 'Decision Missions', 'Decision Designer'];
-const total = levels.reduce((sum, level) => sum + level.qs.length, 0);
+const total = levels.reduce((sum, level) => sum + level.draw, 0);
+const bankSize = levels.reduce((sum, level) => sum + level.qs.length, 0);
 const storageKey = 'decision-lab-duel-v1';
 const soundKey = 'decision-lab-sound';
 let soundEnabled = true;
@@ -50,16 +51,34 @@ async function playClick() {
   }
 }
 
-function freshMatch() {
+function shuffled(items) {
+  const order = [...items];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+function drawQuestions(history) {
+  return levels.map((level, i) => {
+    const seen = new Set(history[i]);
+    const unseen = shuffled(level.qs.map((_, index) => index).filter(index => !seen.has(index)));
+    const repeats = history[i].slice(0, Math.max(0, level.draw - unseen.length));
+    return shuffled([...unseen.slice(0, level.draw), ...repeats]);
+  });
+}
+
+function freshMatch(history = levels.map(() => [])) {
   return {
     screen: 'home', level: 0, question: 0, turn: 0, selected: null, boost: false,
-    locks: [], rounds: [], story: 0, paths: [], notes: {}, rewrite: '',
+    deck: drawQuestions(history), history, locks: [], rounds: [], story: 0, paths: [], notes: {}, rewrite: '',
     designer: Array(9).fill(''), checks: Array(5).fill(false), designChecked: false,
     exitPlayer: 0, tickets: pilots.map(() => ({choice: null, text: '', checked: false}))
   };
 }
 
-let state = freshMatch();
+let state;
 try {
   const saved = sessionStorage.getItem(storageKey);
   if (saved) state = JSON.parse(saved);
@@ -67,6 +86,17 @@ try {
   if (state.exitBack === 'restart') state.exitBack = 'missions';
 } catch {
   // Private browsing can limit session storage. The game still works in this tab.
+}
+if (!state || (!state.deck && state.screen === 'home')) state = freshMatch();
+if (!state.deck) {
+  // Older matches used the first questions in bank order. Keep those exact slots.
+  state.deck = levels.map(level => Array.from({length: level.draw}, (_, i) => i));
+  const screen = state.screen === 'exit' ? state.exitBack : state.screen;
+  const questionOpen = screen === 'quiz' || (screen === 'handoff' && state.turn === 1);
+  state.history = state.deck.map((deck, i) => {
+    const finished = state.rounds.filter(round => round.level === i).length;
+    return deck.slice(0, finished + Number(questionOpen && state.level === i));
+  });
 }
 
 function save() {
@@ -79,7 +109,9 @@ const kicker = text => `<div class="eyebrow">${escape(text)}</div>`;
 const heading = (title, label) => `${kicker(label)}<h1 tabindex="-1">${escape(title)}</h1>`;
 const tools = content => `<div class="toolbar">${content}</div>`;
 const storyImage = i => `<img src="assets/mission-${i + 1}.webp" alt="" width="416" height="416" decoding="async">`;
-const score = (i, rounds = state.rounds) => rounds.reduce((sum, round) => sum + (round.locks[i].choice === levels[round.level].qs[round.question][2] ? (round.locks[i].boost ? 2 : 1) : 0), 0);
+const questionAt = (level, slot) => levels[level].qs[state.deck[level][slot]];
+const isCorrect = (round, i) => round.locks[i].choice === questionAt(round.level, round.question)[2];
+const score = (i, rounds = state.rounds) => rounds.reduce((sum, round) => sum + (isCorrect(round, i) ? (round.locks[i].boost ? 2 : 1) : 0), 0);
 const boostUsed = i => state.rounds.some(round => round.level === state.level && round.locks[i].boost);
 const activePilot = () => (state.rounds.length + state.turn) % 2;
 const levelRounds = i => state.rounds.filter(round => round.level === i);
@@ -91,8 +123,7 @@ function streak(i) {
   let current = 0;
   let best = 0;
   for (const round of state.rounds) {
-    const correct = round.locks[i].choice === levels[round.level].qs[round.question][2];
-    current = correct ? current + 1 : 0;
+    current = isCorrect(round, i) ? current + 1 : 0;
     best = Math.max(best, current);
   }
   return {current, best};
@@ -117,7 +148,7 @@ function renderHud() {
   hud.innerHTML = `${scores()}<div class="round-progress"><span>${state.rounds.length} / ${total} challenges</span><progress aria-label="Duel progress" value="${state.rounds.length}" max="${total}"></progress></div>`;
   const current = {rewrite: 2, finish: 2, missions: 3, story: 3, routes: 3, designer: 4}[state.screen] ?? state.level;
   byId('map').innerHTML = mapNames.map((name, i) => {
-    const done = i < 3 ? levelRounds(i).length === levels[i].qs.length
+    const done = i < 3 ? levelRounds(i).length === levels[i].draw
       : i === 3 ? explored().length >= 3 && forked() : designReady();
     return `<div class="map-stop ${current === i ? 'current' : ''}" ${current === i ? 'aria-current="step"' : ''}>
       <span class="map-number" aria-hidden="true">${done ? '✓' : i + 1}</span><span>${escape(name)}${done ? '<span class="sr"> complete</span>' : ''}</span></div>`;
@@ -130,7 +161,7 @@ function home() {
       ${heading('The Decision Lab', '2-player challenge')}
       <p>Same dilemma. Two brains. Face off over tricky choices about feelings, snap judgments and what to do next.</p>
       ${button('Start the duel →', 'start', 'primary')}
-      <div class="hero-rules"><span>2 players · 1 screen</span><span>23 challenges · No timer</span></div>
+      <div class="hero-rules"><span>2 players · 1 screen</span><span>${total} of ${bankSize} challenges per match</span><span>No timer</span></div>
     </div>
     <img class="hero-art" src="assets/duel.webp" alt="A mint robot and an orange robot face off across a glowing orb in a futuristic lab" width="1440" height="960">
   </div>
@@ -144,7 +175,7 @@ function home() {
 function intro() {
   const level = levels[state.level];
   return `<div class="intro-banner stage-${state.level}"><span class="stage-icon" aria-hidden="true">${level.icon}</span>
-    <div>${heading(level.title, `Level ${state.level + 1} · ${level.qs.length} challenges`)}<p>${escape(level.intro)}</p></div></div>
+    <div>${heading(level.title, `Level ${state.level + 1} · ${level.draw} challenges`)}<p>${escape(level.intro)}</p></div></div>
     <div class="note"><strong>Try this example together</strong><p>${escape(level.example.replace(/^Example: /, ''))}</p></div>
     <p class="muted">Both teams get a fresh boost for this level.</p>
     ${button('Get ready →', 'brief', 'primary')}`;
@@ -153,18 +184,18 @@ function intro() {
 function handoff() {
   const i = activePilot();
   return `<div class="handoff p${i}"><span class="medallion" aria-hidden="true">${icons[i]}</span>
-    ${heading(`${pilots[i]}, you’re up`, `Challenge ${state.question + 1} of ${levels[state.level].qs.length}`)}
+    ${heading(`${pilots[i]}, you’re up`, `Challenge ${state.question + 1} of ${levels[state.level].draw}`)}
     <p>${pilots[1 - i]}, look away until it’s your turn.${state.turn ? ' The first answer is locked.' : ''}</p>
     ${button('I’m ready →', 'play', 'primary')}</div>`;
 }
 
 function quiz() {
   const i = activePilot();
-  const q = levels[state.level].qs[state.question];
+  const q = questionAt(state.level, state.question);
   const boostControl = boostUsed(i)
     ? '<span class="muted">Boost spent this level</span>'
     : `<button type="button" class="boost" data-act="boost" aria-pressed="${state.boost}">ϟ ${state.boost ? 'Boost on · 2 points if correct' : 'Use boost'}</button>`;
-  return `<div class="question-meta">${player(i)}${kicker(`Challenge ${state.question + 1} / ${levels[state.level].qs.length}`)}</div>
+  return `<div class="question-meta">${player(i)}${kicker(`Challenge ${state.question + 1} / ${levels[state.level].draw}`)}</div>
     <h1 class="question" tabindex="-1">${escape(q[0])}</h1>
     ${choices(q[1], 'pick', state.selected)}
     ${tools(`<button type="button" class="primary" data-act="lock" ${state.selected === null ? 'disabled' : ''}>Lock answer →</button>${boostControl}`)}`;
@@ -172,9 +203,9 @@ function quiz() {
 
 function reveal() {
   const round = state.rounds.at(-1);
-  const q = levels[round.level].qs[round.question];
+  const q = questionAt(round.level, round.question);
   const cards = round.locks.map((lock, i) => {
-    const correct = lock.choice === q[2];
+    const correct = isCorrect(round, i);
     const pts = correct ? (lock.boost ? 2 : 1) : 0;
     const run = streak(i).current;
     return `<article class="result-card answer-result ${correct ? 'correct' : 'incorrect'} p${i}">
@@ -185,8 +216,8 @@ function reveal() {
       ${run >= 3 ? `<div class="streak">✦ ${run} best-fit picks in a row</div>` : ''}
       </article>`;
   }).join('');
-  const last = state.question + 1 === levels[state.level].qs.length;
-  return `${heading('The reveal', `Challenge ${state.question + 1} / ${levels[state.level].qs.length}`)}
+  const last = state.question + 1 === levels[state.level].draw;
+  return `${heading('The reveal', `Challenge ${state.question + 1} / ${levels[state.level].draw}`)}
     <div class="versus">${cards}</div>
     <p class="muted">${escape(q[0])}</p>
     <div class="note"><strong>Correct answer ${'ABCD'[q[2]]} · ${escape(q[1][q[2]])}</strong><p>${escape(q[3])}</p></div>
@@ -309,10 +340,10 @@ function showJournal() {
     <p>Best streaks · ${pilots.map((name, i) => `${name} ${streak(i).best}`).join(' · ')}</p>
     ${levels.map((level, i) => {
       const rounds = levelRounds(i);
-      return `<details><summary>${escape(level.title)} · ${rounds.length}/${level.qs.length}</summary>
+      return `<details><summary>${escape(level.title)} · ${rounds.length}/${level.draw}</summary>
         <p>${pilots.map((name, k) => `${name} ${score(k, rounds)} points`).join(' · ')}</p>
         ${rounds.length ? `<ol>${rounds.map(round => {
-          const q = level.qs[round.question];
+          const q = questionAt(round.level, round.question);
           return `<li><strong>${escape(q[1][q[2]])}</strong><p>${escape(q[3])}</p></li>`;
         }).join('')}</ol>` : ''}</details>`;
     }).join('')}
@@ -384,7 +415,13 @@ function act(action, control) {
   switch (name) {
     case 'start': state.screen = 'intro'; break;
     case 'brief': state.screen = 'handoff'; break;
-    case 'play': state.screen = 'quiz'; break;
+    case 'play': {
+      const questionIndex = state.deck[state.level][state.question];
+      const history = state.history[state.level];
+      state.history[state.level] = [...history.filter(index => index !== questionIndex), questionIndex];
+      state.screen = 'quiz';
+      break;
+    }
     case 'pick':
       state.selected = i;
       app.querySelectorAll('[data-act^="pick:"]').forEach(option => option.setAttribute('aria-pressed', option === control));
@@ -399,7 +436,7 @@ function act(action, control) {
       return;
     case 'lock': lockAnswer(); break;
     case 'next':
-      if (state.question + 1 === levels[state.level].qs.length) state.screen = 'checkpoint';
+      if (state.question + 1 === levels[state.level].draw) state.screen = 'checkpoint';
       else {
         state.question++;
         state.screen = 'handoff';
@@ -505,7 +542,7 @@ byId('homeBtn').onclick = confirmLeaveMatch;
 byId('keepPlaying').onclick = () => byId('leaveMatch').close();
 byId('confirmHome').onclick = () => {
   byId('leaveMatch').close();
-  state = freshMatch();
+  state = freshMatch(state.history);
   save();
   render();
 };
